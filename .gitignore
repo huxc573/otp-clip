@@ -1,0 +1,16 @@
+# 构建中间产物
+/build/
+/dist/*.apk
+/dist/*.apk.idsig
+
+# 签名材料：一律放 D:\Dev\!Key，仓库里不留
+*.jks
+*.keystore
+*.p12
+signing.properties
+
+# IDE / 系统
+.idea/
+*.iml
+.DS_Store
+Thumbs.db

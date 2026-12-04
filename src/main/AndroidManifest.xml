@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.huxc573.otpclip">
+
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!-- 现代 Xposed API（libxposed API 102）：模块名用 android:label，说明用 android:description，
+         入口与作用域在 META-INF/xposed/ 下，不再用 xposedmodule 等 meta-data。 -->
+    <application
+        android:name=".App"
+        android:allowBackup="false"
+        android:description="@string/xposed_description"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/AppTheme">
+
+        <!-- 设置页。带 CATEGORY_INFO：桌面不显示，但 getLaunchIntentForPackage 仍能唤起，
+             桌面图标被隐藏后，LSPosed 管理器与系统「应用信息」里还能进来。 -->
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.INFO" />
+            </intent-filter>
+        </activity>
+
+        <!-- 桌面图标。隐藏图标＝禁用这个 alias，SettingsActivity 本身不受影响。 -->
+        <activity-alias
+            android:name=".Launcher"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/app_name"
+            android:targetActivity=".SettingsActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- 无 root 兜底：系统「通知使用权」授权后，本进程自己读通知取码。 -->
+        <service
+            android:name=".ListenService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- 免 root 兜底的保活：最低优先级常驻通知，仅在设置里打开开关时启动 -->
+        <service
+            android:name=".Keeper$Svc"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="notification_listener_keepalive" />
+        </service>
+
+        <!-- 给注入进程现查设置（只读）与跨进程去重认领。不按 uid 限权：各 ROM 的 SystemUI/phone uid 不同 -->
+        <provider
+            android:name=".SettingsProvider"
+            android:authorities="io.github.huxc573.otpclip.settings"
+            android:directBootAware="true"
+            android:exported="true" />
+
+        <!-- libxposed service：框架通过这个 provider 把 RemotePreferences 的 binder 送进模块进程。
+             authorities 必须是 <包名>.XposedService。 -->
+        <provider
+            android:name="io.github.libxposed.service.XposedProvider"
+            android:authorities="io.github.huxc573.otpclip.XposedService"
+            android:exported="true" />
+    </application>
+</manifest>

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 自绘界面，颜色全部写死：不依赖 ROM 的 DeviceDefault 主题（部分 ROM 在深色模式下
+         把 ?attr/textColorPrimary 解析成深色，导致设置页文字看不见）。 -->
+    <!-- parent 用 Material.Light（API 21+）：DeviceDefault.DayNight 是 API 29 才有的，
+         低版本解析不到会直接崩。深色由 values-night 的配色承担。 -->
+    <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/bg_window</item>
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:textColorPrimary">@color/text_primary</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
+        <item name="android:textColorHint">@color/text_secondary</item>
+    </style>
+
+    <!-- 对话框底色跟随 bg_window：Material.Light 的对话框固定白底，
+         深色模式下布局里的白字会变成白底白字。 -->
+    <style name="AppDialog" parent="android:Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorBackground">@color/bg_window</item>
+        <item name="android:textColorPrimary">@color/text_primary</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
+        <item name="android:textColorHint">@color/text_secondary</item>
+    </style>
+</resources>

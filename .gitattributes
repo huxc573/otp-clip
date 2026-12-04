@@ -1,0 +1,13 @@
+* text=auto
+
+VERSION text eol=lf
+*.sh text eol=lf
+*.java text eol=lf
+*.xml text eol=lf
+*.md text eol=lf
+*.prop text eol=lf
+*.list text eol=lf
+
+*.jar binary
+*.png binary
+*.apk binary
