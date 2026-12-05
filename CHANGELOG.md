@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+- 诊断：在 `system` 进程的 `ClipboardService.getPrimaryClip` / `setPrimaryClip` 各挂只读探针，记录调用方 uid、是否输入法、真实锁屏状态与结果。原放行日志只在走到 `isDeviceLocked` 时才写，而 `clipboardAccessAllowed(...) || isDeviceLocked(...)` 会短路，分不清「没人读剪贴板」与「读了但被挡」。
+- 修 `system` 作用域的 hook 在 `com.android.phone`、`com.android.systemui` 里重复安装，反复打印 `ClipboardService not found`；`system_server` 多次回调 `onPackageReady` 时也只挂载一次。
+
 ## [0.1.0] - 2026-12-04 15:42
 
 - 短信取码：hook `InboundSmsHandler.dispatchIntent`，作用域只需 `com.android.phone`，与短信 App 包名无关。

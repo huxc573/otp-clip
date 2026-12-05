@@ -1,16 +1,21 @@
 package io.github.huxc573.otpclip;
 
+import android.app.KeyguardManager;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Binder;
+import android.os.Build;
 import android.os.Process;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 
 import java.lang.reflect.Method;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
@@ -24,6 +29,11 @@ import io.github.libxposed.api.XposedModule;
  *
  * 判断依据取系统自己的 {@code Settings.Secure.ENABLED_INPUT_METHODS}，不写死任何包名，
  * 换输入法自动生效；停用某输入法即失去该放行。
+ *
+ * 另在读取入口 {@code getPrimaryClip} 与写入入口 {@code setPrimaryClip} 各挂一个只读探针，
+ * 记录调用方 uid、是否输入法、真实锁屏状态与结果。放行日志只在「走到 isDeviceLocked」时才写，
+ * 而 {@code clipboardAccessAllowed(...) || isDeviceLocked(...)} 会短路——换了输入法或没有焦点时
+ * 根本到不了 isDeviceLocked，只看放行日志分不清「没人读」和「读被挡」。探针挂在入口，两种情况都看得见。
  */
 final class SystemHook {
 
@@ -36,9 +46,16 @@ final class SystemHook {
     private static volatile long imeAt;
     private static final Set<Integer> ALLOWED = new HashSet<>();
 
+    /** 探针去重：同一「操作 + uid + 输入法 + 锁屏 + 结果」只记一次，避免轮询刷屏。 */
+    private static final Set<String> PROBED = Collections.newSetFromMap(new ConcurrentHashMap<>());
+
     private SystemHook() {}
 
+    /** onPackageReady 在 system_server 里会回调多次，重复 hook 会叠加，只装一次。 */
+    private static volatile boolean installed;
+
     static void install(XposedModule m, ClassLoader cl) {
+        if (installed) return;
         Class<?> cs = null;
         Throwable err = null;
         Context sys = systemContext();
@@ -58,28 +75,105 @@ final class SystemHook {
             m.log(Log.WARN, TAG, "ClipboardService not found: " + err);
             return;
         }
-        int n = 0;
+        int locks = 0;
+        int probes = 0;
         for (Method md : cs.getDeclaredMethods()) {
-            if (!"isDeviceLocked".equals(md.getName()) || md.getParameterCount() != 2) continue;
+            String name = md.getName();
             try {
-                m.hook(md)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> {
-                            int uid = Binder.getCallingUid();
-                            if (uid != Process.myUid() && isIme(uid)) {
-                                if (ALLOWED.add(uid)) {
-                                    Diag.i(TAG, "clipboard read allowed while locked, uid=" + uid);
+                if ("isDeviceLocked".equals(name) && md.getParameterCount() == 2) {
+                    m.hook(md)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .intercept(chain -> {
+                                int uid = Binder.getCallingUid();
+                                if (uid != Process.myUid() && isIme(uid)) {
+                                    if (ALLOWED.add(uid)) {
+                                        Diag.i(TAG, "clipboard read allowed while locked, uid=" + uid
+                                                + " " + nameOf(uid));
+                                    }
+                                    return false;
                                 }
-                                return false;
-                            }
-                            return chain.proceed();
-                        });
-                n++;
+                                return chain.proceed();
+                            });
+                    locks++;
+                } else if ("getPrimaryClip".equals(name)) {
+                    m.hook(md)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .intercept(chain -> {
+                                int uid = Binder.getCallingUid();
+                                Object r = chain.proceed();
+                                probe("read", uid, r == null ? "null" : "clip");
+                                return r;
+                            });
+                    probes++;
+                } else if ("setPrimaryClip".equals(name)) {
+                    m.hook(md)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .intercept(chain -> {
+                                int uid = Binder.getCallingUid();
+                                int len = textLen(chain.getArgs().isEmpty() ? null : chain.getArgs().get(0));
+                                Object r = chain.proceed();
+                                probe("write", uid, len < 0 ? "?" : len + "d");
+                                return r;
+                            });
+                    probes++;
+                }
             } catch (Throwable t) {
-                m.log(Log.WARN, TAG, "hook isDeviceLocked failed: " + t);
+                m.log(Log.WARN, TAG, "hook " + name + " failed: " + t);
             }
         }
-        m.log(Log.INFO, TAG, "system hooks installed: " + n);
+        m.log(Log.INFO, TAG, "system hooks: " + locks + " lock, " + probes + " probe");
+        installed = true;
+    }
+
+    /** 只读探针：记录一次剪贴板读写的调用方与结果，不改任何行为。 */
+    private static void probe(String op, int uid, String result) {
+        try {
+            boolean ime = isIme(uid);
+            boolean locked = locked();
+            String key = op + '|' + uid + '|' + ime + '|' + locked + '|' + result;
+            if (PROBED.size() > 512) PROBED.clear();
+            if (!PROBED.add(key)) return;
+            Diag.i(TAG, "probe " + op + " uid=" + uid + " " + nameOf(uid)
+                    + " ime=" + ime + " locked=" + locked + " -> " + result);
+        } catch (Throwable t) {
+            Diag.w(TAG, "probe failed: " + t);
+        }
+    }
+
+    /** 真实锁屏状态。走 KeyguardManager，绕开本类对 ClipboardService.isDeviceLocked 的替换。 */
+    private static boolean locked() {
+        Context ctx = systemContext();
+        if (ctx == null) return false;
+        try {
+            KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
+            if (km == null) return false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) return km.isDeviceLocked();
+            return km.isKeyguardLocked();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 写入内容长度，只记长度不记码值。 */
+    private static int textLen(Object clip) {
+        try {
+            if (!(clip instanceof ClipData)) return -1;
+            ClipData d = (ClipData) clip;
+            if (d.getItemCount() == 0) return 0;
+            CharSequence t = d.getItemAt(0).getText();
+            return t == null ? 0 : t.length();
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    private static String nameOf(int uid) {
+        try {
+            String[] p = packages(uid);
+            if (p != null && p.length > 0) return p[0];
+        } catch (Throwable ignored) {
+        }
+        return "?";
     }
 
     private static boolean isIme(int uid) {
