@@ -12,8 +12,11 @@ import android.provider.Settings;
 import android.util.Log;
 
 import java.lang.reflect.Method;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -76,53 +79,69 @@ final class SystemHook {
             return;
         }
         int locks = 0;
-        int probes = 0;
-        for (Method md : cs.getDeclaredMethods()) {
-            String name = md.getName();
-            try {
-                if ("isDeviceLocked".equals(name) && md.getParameterCount() == 2) {
-                    m.hook(md)
-                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                            .intercept(chain -> {
-                                int uid = Binder.getCallingUid();
-                                if (uid != Process.myUid() && isIme(uid)) {
-                                    if (ALLOWED.add(uid)) {
-                                        Diag.i(TAG, "clipboard read allowed while locked, uid=" + uid
-                                                + " " + nameOf(uid));
+        int reads = 0;
+        int writes = 0;
+        for (Class<?> c : targets(cs)) {
+            for (Method md : c.getDeclaredMethods()) {
+                String name = md.getName();
+                try {
+                    if ("isDeviceLocked".equals(name) && md.getParameterCount() == 2) {
+                        m.hook(md)
+                                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                                .intercept(chain -> {
+                                    int uid = Binder.getCallingUid();
+                                    if (uid != Process.myUid() && isIme(uid)) {
+                                        if (ALLOWED.add(uid)) {
+                                            Diag.i(TAG, "clipboard read allowed while locked, uid=" + uid
+                                                    + " " + nameOf(uid));
+                                        }
+                                        return false;
                                     }
-                                    return false;
-                                }
-                                return chain.proceed();
-                            });
-                    locks++;
-                } else if ("getPrimaryClip".equals(name)) {
-                    m.hook(md)
-                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                            .intercept(chain -> {
-                                int uid = Binder.getCallingUid();
-                                Object r = chain.proceed();
-                                probe("read", uid, r == null ? "null" : "clip");
-                                return r;
-                            });
-                    probes++;
-                } else if ("setPrimaryClip".equals(name)) {
-                    m.hook(md)
-                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                            .intercept(chain -> {
-                                int uid = Binder.getCallingUid();
-                                int len = textLen(chain.getArgs().isEmpty() ? null : chain.getArgs().get(0));
-                                Object r = chain.proceed();
-                                probe("write", uid, len < 0 ? "?" : len + "d");
-                                return r;
-                            });
-                    probes++;
+                                    return chain.proceed();
+                                });
+                        locks++;
+                    } else if ("getPrimaryClip".equals(name)) {
+                        m.hook(md)
+                                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                                .intercept(chain -> {
+                                    int uid = Binder.getCallingUid();
+                                    Object r = chain.proceed();
+                                    probe("read", uid, r == null ? "null" : "clip");
+                                    return r;
+                                });
+                        reads++;
+                    } else if ("setPrimaryClip".equals(name)) {
+                        m.hook(md)
+                                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                                .intercept(chain -> {
+                                    int uid = Binder.getCallingUid();
+                                    int len = textLen(chain.getArgs().isEmpty() ? null : chain.getArgs().get(0));
+                                    Object r = chain.proceed();
+                                    probe("write", uid, len < 0 ? "?" : len + "d");
+                                    return r;
+                                });
+                        writes++;
+                    }
+                } catch (Throwable t) {
+                    m.log(Log.WARN, TAG, "hook " + c.getSimpleName() + "#" + name + " failed: " + t);
                 }
-            } catch (Throwable t) {
-                m.log(Log.WARN, TAG, "hook " + name + " failed: " + t);
             }
         }
-        m.log(Log.INFO, TAG, "system hooks: " + locks + " lock, " + probes + " probe");
+        m.log(Log.INFO, TAG, "system hooks: " + locks + " lock, " + reads + " read, " + writes + " write");
         installed = true;
+    }
+
+    /** Binder 实现可能在嵌套类里（AOSP 12+ 是 ClipboardImpl），连同外层一起收集。 */
+    private static List<Class<?>> targets(Class<?> root) {
+        List<Class<?>> out = new ArrayList<>();
+        ArrayDeque<Class<?>> queue = new ArrayDeque<>();
+        queue.add(root);
+        while (!queue.isEmpty() && out.size() < 16) {
+            Class<?> c = queue.poll();
+            out.add(c);
+            for (Class<?> inner : c.getDeclaredClasses()) queue.add(inner);
+        }
+        return out;
     }
 
     /** 只读探针：记录一次剪贴板读写的调用方与结果，不改任何行为。 */
