@@ -4,7 +4,11 @@
 
 ## [Unreleased]
 
-- 诊断：在 `system` 进程的 `ClipboardService.getPrimaryClip` / `setPrimaryClip` 各挂只读探针，记录调用方 uid、是否输入法、真实锁屏状态与结果。原放行日志只在走到 `isDeviceLocked` 时才写，而 `clipboardAccessAllowed(...) || isDeviceLocked(...)` 会短路，分不清「没人读剪贴板」与「读了但被挡」。
+## [0.1.1] - 2026-12-05 10:04
+
+- 诊断：在 `system` 进程的 `ClipboardService` 与内嵌 `ClipboardImpl` 上挂只读探针，记录 `getPrimaryClip` / `setPrimaryClip` 的调用方 uid、是否输入法、真实锁屏状态与结果。原放行日志只在走到 `isDeviceLocked` 时才写，而 `clipboardAccessAllowed(...) || isDeviceLocked(...)` 会短路，分不清「没人读剪贴板」与「读了但被挡」。
+- 修 AOSP 12+ 的 Binder 实现放在内嵌类 `ClipboardImpl` 里，只遍历顶层 `declaredMethods` 时读写探针一个都装不上；安装时连同 `declaredClasses` 一并收集。
+- 修放行日志按 uid 全量去重：同一进程第二次之后的读取不留痕，看起来像「输入法没读」。改为每 uid 每秒最多一行。
 - 修 `system` 作用域的 hook 在 `com.android.phone`、`com.android.systemui` 里重复安装，反复打印 `ClipboardService not found`；`system_server` 多次回调 `onPackageReady` 时也只挂载一次。
 
 ## [0.1.0] - 2026-12-04 15:42
