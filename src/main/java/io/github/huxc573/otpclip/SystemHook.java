@@ -14,7 +14,6 @@ import android.util.Log;
 import java.lang.reflect.Method;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -47,10 +46,10 @@ final class SystemHook {
 
     private static volatile String[] imePkgs;
     private static volatile long imeAt;
-    private static final Set<Integer> ALLOWED = new HashSet<>();
 
-    /** 探针去重：同一「操作 + uid + 输入法 + 锁屏 + 结果」只记一次，避免轮询刷屏。 */
-    private static final Set<String> PROBED = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    /** 同一 uid 的同类日志 1 秒内只记一次。不做全量去重：去重会让「第二次读取」不留痕，误判成没读。 */
+    private static final ConcurrentHashMap<String, Long> LAST =
+            new ConcurrentHashMap<>();
 
     private SystemHook() {}
 
@@ -81,7 +80,13 @@ final class SystemHook {
         int locks = 0;
         int reads = 0;
         int writes = 0;
-        for (Class<?> c : targets(cs)) {
+        List<Class<?>> list = targets(cs);
+        StringBuilder seen = new StringBuilder();
+        for (Class<?> c : list) {
+            seen.append(c.getSimpleName()).append('(').append(c.getDeclaredMethods().length).append(") ");
+        }
+        m.log(Log.INFO, TAG, "targets: " + seen);
+        for (Class<?> c : list) {
             for (Method md : c.getDeclaredMethods()) {
                 String name = md.getName();
                 try {
@@ -91,7 +96,7 @@ final class SystemHook {
                                 .intercept(chain -> {
                                     int uid = Binder.getCallingUid();
                                     if (uid != Process.myUid() && isIme(uid)) {
-                                        if (ALLOWED.add(uid)) {
+                                        if (mark("allow|" + uid, 1000L)) {
                                             Diag.i(TAG, "clipboard read allowed while locked, uid=" + uid
                                                     + " " + nameOf(uid));
                                         }
@@ -139,7 +144,17 @@ final class SystemHook {
         while (!queue.isEmpty() && out.size() < 16) {
             Class<?> c = queue.poll();
             out.add(c);
-            for (Class<?> inner : c.getDeclaredClasses()) queue.add(inner);
+            try {
+                for (Class<?> inner : c.getDeclaredClasses()) queue.add(inner);
+            } catch (Throwable ignored) {
+            }
+        }
+        for (String n : new String[]{"$ClipboardImpl", "$ClipboardBinder", "$Impl"}) {
+            try {
+                Class<?> k = Class.forName(root.getName() + n, false, root.getClassLoader());
+                if (!out.contains(k)) out.add(k);
+            } catch (Throwable ignored) {
+            }
         }
         return out;
     }
@@ -147,16 +162,19 @@ final class SystemHook {
     /** 只读探针：记录一次剪贴板读写的调用方与结果，不改任何行为。 */
     private static void probe(String op, int uid, String result) {
         try {
-            boolean ime = isIme(uid);
-            boolean locked = locked();
-            String key = op + '|' + uid + '|' + ime + '|' + locked + '|' + result;
-            if (PROBED.size() > 512) PROBED.clear();
-            if (!PROBED.add(key)) return;
+            if (!mark(op + '|' + uid, 1000L)) return;
             Diag.i(TAG, "probe " + op + " uid=" + uid + " " + nameOf(uid)
-                    + " ime=" + ime + " locked=" + locked + " -> " + result);
+                    + " ime=" + isIme(uid) + " locked=" + locked() + " -> " + result);
         } catch (Throwable t) {
             Diag.w(TAG, "probe failed: " + t);
         }
+    }
+
+    /** 节流：同一 key 在 windowMs 内只放行一次。 */
+    private static boolean mark(String key, long windowMs) {
+        long now = SystemClock.elapsedRealtime();
+        Long last = LAST.put(key, now);
+        return last == null || now - last >= windowMs;
     }
 
     /** 真实锁屏状态。走 KeyguardManager，绕开本类对 ClipboardService.isDeviceLocked 的替换。 */
