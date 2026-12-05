@@ -90,7 +90,8 @@ final class SystemHook {
             for (Method md : c.getDeclaredMethods()) {
                 String name = md.getName();
                 try {
-                    if ("isDeviceLocked".equals(name) && md.getParameterCount() == 2) {
+                    if ("isDeviceLocked".equals(name)) {
+                        // A13 是 isDeviceLocked(int userId)，A14+ 才多一个 deviceId，两个都认
                         m.hook(md)
                                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                                 .intercept(chain -> {

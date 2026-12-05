@@ -27,7 +27,7 @@ public class OtpModule extends XposedModule {
     public void onModuleLoaded(@NonNull ModuleLoadedParam param) {
         Diag.bind(this);
         systemServer = param.isSystemServer();
-        log(Log.INFO, TAG, "loaded b1220: process=" + param.getProcessName()
+        log(Log.INFO, TAG, "loaded b1221: process=" + param.getProcessName()
                 + ", framework=" + getFrameworkName() + " " + getFrameworkVersion()
                 + ", api=" + getApiVersion());
     }
