@@ -8,6 +8,7 @@
 - 修 AOSP 12+ 的 Binder 实现放在内嵌类 `ClipboardImpl` 里，只遍历顶层 `declaredMethods` 时读写探针一个都装不上；安装时连同 `declaredClasses` 一并收集。
 - 修放行日志按 uid 全量去重：同一进程第二次之后的读取不留痕，看起来像「输入法没读」。改为每 uid 每秒最多一行。
 - 修 `system` 作用域的 hook 在 `com.android.phone`、`com.android.systemui` 里重复安装，反复打印 `ClipboardService not found`；`system_server` 多次回调 `onPackageReady` 时也只挂载一次。
+- 修 `isDeviceLocked` 的签名判定：Android 13 只有 `userId` 一个参数，Android 14+ 才加 `deviceId`，写死两个参数时 Android 13 机型（Flyme 10 等）hook 数为 0、锁屏放行不生效。
 
 ## [0.1.0] - 2026-12-04 15:42
 
