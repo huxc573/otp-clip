@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-10 18:43
+
 - 诊断：在 `system` 进程的 `ClipboardService` 与内嵌 `ClipboardImpl` 上挂只读探针，记录 `getPrimaryClip` / `setPrimaryClip` 的调用方 uid、是否输入法、真实锁屏状态与结果。原放行日志只在走到 `isDeviceLocked` 时才写，而 `clipboardAccessAllowed(...)` 为假时 `isDeviceLocked(...)` 会被短路，分不清「没人读剪贴板」与「读了但被挡」。
 - 修 AOSP 12+ 的 Binder 实现放在内嵌类 `ClipboardImpl` 里，只遍历顶层 `declaredMethods` 时读写探针一个都装不上；安装时连同 `declaredClasses` 一并收集。
 - 修放行日志按 uid 全量去重：同一进程第二次之后的读取不留痕，看起来像「输入法没读」。改为每 uid 每秒最多一行。
@@ -29,5 +31,6 @@
 - 最低支持 Android 5.0（minSdk 21）：免 root 兜底只需通知使用权；LSPosed 路径需 Android 8.1+，锁屏放行需 Android 10+。
 - 无网络权限、无第三方运行时依赖。
 
-[Unreleased]: https://github.com/huxc573/otp-clip/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/huxc573/otp-clip/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/huxc573/otp-clip/releases/tag/v0.1.1
 [0.1.0]: https://github.com/huxc573/otp-clip/releases/tag/v0.1.0
