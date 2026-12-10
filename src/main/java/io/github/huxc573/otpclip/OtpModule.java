@@ -20,10 +20,14 @@ public class OtpModule extends XposedModule {
     static final String PKG_SYSUI = "com.android.systemui";
     static final String PROC_SYSTEM = "android";
 
+    /** 剪贴板 hook 只在 system_server 里有意义，其它进程装了只会反复打印「类找不到」。 */
+    private volatile boolean systemServer;
+
     @Override
     public void onModuleLoaded(@NonNull ModuleLoadedParam param) {
         Diag.bind(this);
-        log(Log.INFO, TAG, "loaded b1216: process=" + param.getProcessName()
+        systemServer = param.isSystemServer();
+        log(Log.INFO, TAG, "loaded b1221: process=" + param.getProcessName()
                 + ", framework=" + getFrameworkName() + " " + getFrameworkVersion()
                 + ", api=" + getApiVersion());
     }
@@ -41,10 +45,12 @@ public class OtpModule extends XposedModule {
         } catch (Throwable t) {
             log(Log.WARN, TAG, "notify install failed: " + t);
         }
-        try {
-            SystemHook.install(this, cl);
-        } catch (Throwable t) {
-            log(Log.WARN, TAG, "system install failed: " + t);
+        if (systemServer) {
+            try {
+                SystemHook.install(this, cl);
+            } catch (Throwable t) {
+                log(Log.WARN, TAG, "system install failed: " + t);
+            }
         }
     }
 }
